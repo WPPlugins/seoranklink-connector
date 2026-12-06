@@ -4,7 +4,7 @@ Tags: seo, schema, canonical, redirect, hreflang
 Requires at least: 5.5
 Tested up to: 7.1
 Requires PHP: 7.2
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,9 @@ The plugin is ready for translation. Translations are delivered through translat
 
 == Changelog ==
 
+= 1.4.0 =
+* Internal links: a link you approve in your account ("Internal links") is added to the first place in the main text of the page where the chosen phrase appears. Menus, headings, header, footer, buttons and existing links are never touched; nothing is added when the page already links there. Cancel it in the account and the page is as it was.
+
 = 1.3.0 =
 * Broken backlinks: an address you marked "removed for good" in your account is answered with 410 Gone instead of 404 (the theme's 404 page stays as it is).
 * Section redirects: one rule from your account sends every missing address of a section to a new page (for example /old-blog/... to /blog/), optionally keeping the rest of the address.
@@ -122,6 +125,9 @@ The plugin is ready for translation. Translations are delivered through translat
 * First release: title, meta description, image alt text; preview links; pause; automatic removal on page errors.
 
 == Upgrade Notice ==
+
+= 1.4.0 =
+Internal links approved in your SEORANKLINK account are added to the text of your pages.
 
 = 1.3.0 =
 410 for removed pages and section redirects for missing addresses, managed from "Broken backlinks" in your SEORANKLINK account.

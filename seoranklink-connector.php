@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       SEORANKLINK Connector
  * Description:       Applies SEO fixes approved in your SEORANKLINK account (page title, meta description, H1, image alt text, canonical, structured data, hreflang, redirects for missing pages, 410 for removed pages) without editing theme files. Deactivating the plugin removes the fixes it applies; values you chose to write into WordPress fields stay until you undo them in your account.
- * Version:           1.3.0
+ * Version:           1.4.0
  * Requires at least: 5.5
  * Requires PHP:      7.2
  * Author:            SEORANKLINK
@@ -31,7 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SRL_AF_VER', '1.3.0' );
+define( 'SRL_AF_VER', '1.4.0' );
 if ( ! defined( 'SRL_AF_API' ) ) {
 	define( 'SRL_AF_API', 'https://api.seoranklink.com/api.php' );   // The only server the plugin talks to.
 }
@@ -52,8 +52,9 @@ const SRL_AF_KINDS = array(
 	'schema' => 20000,
 	'redir'  => 1000,
 	'hrefl'  => 4000,
+	'link'   => 80,
 );
-const SRL_AF_CAPS  = array( 'h1', 'canon', 'schema', 'redir', 'hrefl', 'w', 'bbl' );
+const SRL_AF_CAPS  = array( 'h1', 'canon', 'schema', 'redir', 'hrefl', 'w', 'bbl', 'link' );
 const SRL_AF_QS_OK = array( 'gclid', 'fbclid', 'yclid', 'msclkid', 'srl_af_pv', 'srl_af_chk' );
 
 require_once __DIR__ . '/includes/page.php';
@@ -268,10 +269,10 @@ function srl_af_current() {
 			if ( 'canon' === $kind && $paged ) {
 				continue;
 			}
-			if ( 'alt' === $kind && is_array( $x ) ) {
+			if ( ( 'alt' === $kind || 'link' === $kind ) && is_array( $x ) ) {
 				foreach ( $x as $tk => $y ) {
 					if ( is_array( $y ) && ( empty( $y['d'] ) || $pv ) ) {
-						$out['alt'][ (string) $tk ] = (string) $y['v'];
+						$out[ $kind ][ (string) $tk ] = (string) $y['v'];
 					}
 				}
 			} elseif ( isset( SRL_AF_KINDS[ $kind ] ) && is_array( $x ) && ( empty( $x['d'] ) || $pv ) ) {
@@ -826,7 +827,7 @@ function srl_af_clean_value( $k, $v, $host ) {
 		$pairs = srl_af_hreflang_pairs( $v );
 		return $pairs ? (string) wp_json_encode( $pairs, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) : '';
 	}
-	// Title, desc, alt, h1: plain text only — no tags, no line breaks.
+	// Title, desc, alt, h1, link (the anchor phrase): plain text only — no tags, no line breaks.
 	$v = trim( preg_replace( '/[\x00-\x1F\x7F]+/', ' ', wp_strip_all_tags( $v ) ) );
 	if ( '' === $v || false !== strpbrk( $v, '<>"' ) ) {
 		return '';
@@ -1049,6 +1050,13 @@ function srl_af_sync() {
 					continue;
 				}
 				$new[ $b ][ $u ]['alt'][ (string) $it['t'] ] = $row;
+			} elseif ( 'link' === $k ) {
+				// 1.4.0: internal link — t is the target, an address of this site; at most 10 per page.
+				$lt = empty( $it['t'] ) || ! is_string( $it['t'] ) ? '' : srl_af_own_url( $it['t'], (string) $conn['h'] );
+				if ( '' === $lt || ( isset( $new[ $b ][ $u ]['link'] ) && count( $new[ $b ][ $u ]['link'] ) >= 10 ) ) {
+					continue;
+				}
+				$new[ $b ][ $u ]['link'][ $lt ] = $row;
 			} else {
 				$new[ $b ][ $u ][ $k ] = $row;
 			}

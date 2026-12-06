@@ -432,7 +432,7 @@ add_action(
 	function () {
 		try {
 			$c = srl_af_current();
-			if ( ! $c || ( empty( $c['canon'] ) && empty( $c['hrefl'] ) && empty( $c['schema'] ) && empty( $c['h1'] ) ) ) {
+			if ( ! $c || ( empty( $c['canon'] ) && empty( $c['hrefl'] ) && empty( $c['schema'] ) && empty( $c['h1'] ) && empty( $c['link'] ) ) ) {
 				return;
 			}
 			if ( is_404() || is_feed() || is_robots() || is_embed() || is_trackback() || ( function_exists( 'is_favicon' ) && is_favicon() ) ) {
@@ -601,7 +601,143 @@ function srl_af_apply_html( $html, array $c, array $ctx ) {
 			$rest = $new;
 		}
 	}
+	if ( ! empty( $c['link'] ) && is_array( $c['link'] ) ) {
+		$new = srl_af_links( $rest, $c['link'] );
+		if ( is_string( $new ) ) {
+			$rest = $new;
+		}
+	}
 	return $head . $add . $rest;
+}
+
+// ───────── internal links (1.4.0) ─────────
+/**
+ *  Ranges [start, end] of all elements with this tag (the same tag nested inside is counted). $m is the masked HTML.
+ *
+ * @param string $m   Masked HTML.
+ * @param string $tag Tag name.
+ * @return array Ranges.
+ */
+function srl_af_tag_ranges( $m, $tag ) {
+	$r = array();
+	if ( ! preg_match_all( '~<(/?)' . $tag . '\b[^>]*>~i', $m, $x, PREG_OFFSET_CAPTURE | PREG_SET_ORDER ) ) {
+		return $r;
+	}
+	$depth = 0;
+	$start = 0;
+	foreach ( $x as $y ) {
+		if ( '/' === $y[1][0] ) {
+			if ( $depth > 0 && 0 === --$depth ) {
+				$r[] = array( $start, $y[0][1] + strlen( $y[0][0] ) );
+			}
+		} elseif ( 0 === $depth++ ) {
+			$start = $y[0][1];
+		}
+	}
+	return $r;
+}
+/**
+ *  Internal links: [target address => anchor phrase]. The first place in the text of <body> where the phrase stands as whole words
+ *  becomes a link to the target. Never inside links, buttons, headings, navigation, header, footer, side columns, forms or code;
+ *  never across tags; nothing when the page already links to the target; at most 10 per page. Returns the changed HTML or null.
+ *
+ * @param string $html  Page from </head> on.
+ * @param array  $links Target => anchor.
+ * @return string|null Changed HTML or null.
+ */
+function srl_af_links( $html, array $links ) {
+	if ( strlen( $html ) > 3000000 || false === stripos( $html, '<body' ) ) {
+		return null;
+	}
+	$m = preg_replace_callback(
+		array( '~<!--.*?-->~s', '~<(script|style|template|noscript|svg|textarea)\b.*?</\1\s*>~is' ),
+		function ( $x ) {
+			return str_repeat( ' ', strlen( $x[0] ) );
+		},
+		$html
+	);
+	if ( ! is_string( $m ) || strlen( $m ) !== strlen( $html ) ) {
+		return null;
+	}
+	$bp = stripos( $m, '<body' );
+	$m  = str_repeat( ' ', $bp ) . substr( $m, $bp );
+	foreach ( array( 'a', 'button', 'header', 'nav', 'footer', 'aside', 'form', 'select', 'label', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'pre', 'code' ) as $tag ) {
+		foreach ( srl_af_tag_ranges( $m, $tag ) as $r ) {
+			$m = substr_replace( $m, str_repeat( ' ', $r[1] - $r[0] ), $r[0], $r[1] - $r[0] );
+		}
+	}
+	$hrefs = array();
+	if ( preg_match_all( '~<a\b[^>]*\shref\s*=\s*("([^"]*)"|\'([^\']*)\'|([^\s>]+))~i', $html, $x, PREG_SET_ORDER ) ) {
+		foreach ( $x as $y ) {
+			$hv = isset( $y[4] ) && '' !== $y[4] ? $y[4] : ( isset( $y[3] ) && '' !== $y[3] ? $y[3] : $y[2] );
+			$hp = rtrim( (string) wp_parse_url( html_entity_decode( $hv, ENT_QUOTES | ENT_HTML5, 'UTF-8' ), PHP_URL_PATH ), '/' );
+			$hrefs[ '' === $hp ? '/' : $hp ] = 1;
+		}
+	}
+	$t = preg_replace_callback(
+		'~<[^>]*>~',
+		function ( $x ) {
+			return str_repeat( ' ', strlen( $x[0] ) );
+		},
+		$m
+	);
+	if ( ! is_string( $t ) || strlen( $t ) !== strlen( $html ) ) {
+		return null;
+	}
+	$put = array();
+	foreach ( array_slice( $links, 0, 10, true ) as $target => $anchor ) {
+		$target = (string) $target;
+		$anchor = trim( (string) $anchor );
+		if ( '' === $anchor || false !== strpbrk( $anchor, '<>"' ) ) {
+			continue;
+		}
+		$tp = rtrim( (string) wp_parse_url( $target, PHP_URL_PATH ), '/' );
+		$tp = '' === $tp ? '/' : $tp;
+		if ( isset( $hrefs[ $tp ] ) ) {
+			continue;
+		}
+		$re = array();
+		foreach ( preg_split( '/\s+/u', $anchor ) as $one ) {
+			$re[] = str_replace( array( '&', "'" ), array( '(?:&|&amp;)', "(?:'|&\\#0?39;|&apos;|&\\#x27;)" ), preg_quote( $one, '~' ) );
+		}
+		if ( ! preg_match_all( '~(?<![\p{L}\p{N}&])' . implode( '(?:\s|&nbsp;|&\#160;)+', $re ) . '(?![\p{L}\p{N}])~iu', $t, $mm, PREG_OFFSET_CAPTURE ) ) {
+			continue;
+		}
+		foreach ( $mm[0] as $hit ) {
+			$at  = $hit[1];
+			$len = strlen( $hit[0] );
+			$raw = substr( $html, $at, $len );
+			if ( $raw !== $hit[0] || false !== strpos( $raw, '<' ) ) {
+				continue;
+			}
+			$busy = false;
+			foreach ( $put as $q ) {
+				if ( $at < $q[0] + $q[1] && $q[0] < $at + $len ) {
+					$busy = true;
+					break;
+				}
+			}
+			if ( $busy ) {
+				continue;
+			}
+			$put[]          = array( $at, $len, '<a href="' . esc_url( $target ) . '">' . $raw . '</a>' );
+			$hrefs[ $tp ] = 1;
+			break;
+		}
+	}
+	if ( ! $put ) {
+		return null;
+	}
+	usort(
+		$put,
+		function ( $a, $b ) {
+			return $b[0] - $a[0];
+		}
+	);
+	foreach ( $put as $q ) {
+		$html = substr_replace( $html, $q[2], $q[0], $q[1] );
+	}
+	return $html;
 }
 /**
  *  An inline <script>: through wp_get_inline_script_tag() (WordPress 5.7+), so CSP plugins can add their nonce.
