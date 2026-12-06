@@ -4,7 +4,7 @@ Tags: seo, schema, canonical, redirect, hreflang
 Requires at least: 5.5
 Tested up to: 7.1
 Requires PHP: 7.2
-Stable tag: 1.2.2
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -87,6 +87,11 @@ The plugin is ready for translation. Translations are delivered through translat
 
 == Changelog ==
 
+= 1.3.0 =
+* Broken backlinks: an address you marked "removed for good" in your account is answered with 410 Gone instead of 404 (the theme's 404 page stays as it is).
+* Section redirects: one rule from your account sends every missing address of a section to a new page (for example /old-blog/... to /blog/), optionally keeping the rest of the address.
+* Both work only for addresses WordPress itself answers with 404; live pages are never redirected.
+
 = 1.2.2 =
 * Page changes (canonical, hreflang, structured data, H1) use the WordPress 6.9 template enhancement output buffer; on older WordPress the template is wrapped in a buffer that is opened and closed around it.
 * An unsigned "site not found" answer never removes fixes or pending reports; fixes are removed only after a signed answer.
@@ -117,6 +122,9 @@ The plugin is ready for translation. Translations are delivered through translat
 * First release: title, meta description, image alt text; preview links; pause; automatic removal on page errors.
 
 == Upgrade Notice ==
+
+= 1.3.0 =
+410 for removed pages and section redirects for missing addresses, managed from "Broken backlinks" in your SEORANKLINK account.
 
 = 1.2.2 =
 Safer handling of answers from your SEORANKLINK account and of the page output buffer.

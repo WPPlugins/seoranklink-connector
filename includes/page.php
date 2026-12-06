@@ -25,6 +25,7 @@ function srl_af_redirect_404() {
 		}
 		$c = srl_af_current();
 		if ( empty( $c['redir'] ) ) {
+			srl_af_bbl_404();   // 1.3.0: 410 or a section-wide 301.
 			return;
 		}
 		$conn = srl_af_conn();
@@ -51,7 +52,116 @@ function srl_af_redirect_404() {
 		return;   // Fail open: WordPress shows its 404 page.
 	}
 }
-add_action( 'template_redirect', 'srl_af_redirect_404', 5 );   // Before redirect_canonical() guesses a URL (priority 10).
+add_action( 'template_redirect', 'srl_af_redirect_404', 5 );
+
+/**
+ * 1.3.0: the list from the account, checked: g — paths answered with 410, p — [prefix, target, keep the rest].
+ *
+ * @param mixed  $b    Value from the account.
+ * @param string $host Connected host.
+ * @return array|null Stored value or null.
+ */
+function srl_af_bbl_clean( $b, $host ) {
+	if ( ! is_array( $b ) ) {
+		return null;
+	}
+	$g = array();
+	$p = array();
+	foreach ( array_slice( isset( $b['g'] ) && is_array( $b['g'] ) ? $b['g'] : array(), 0, 1000 ) as $x ) {
+		if ( ! is_string( $x ) || '' === $x || '/' !== $x[0] || strlen( $x ) > 1000 || preg_match( '~[\x00-\x1F\x7F?#]~', $x ) ) {
+			continue;
+		}
+		$k = srl_af_path_key( $x );
+		if ( '/' !== $k ) {
+			$g[ $k ] = 1;
+		}
+	}
+	foreach ( array_slice( isset( $b['p'] ) && is_array( $b['p'] ) ? $b['p'] : array(), 0, 50 ) as $x ) {
+		if ( ! is_array( $x ) || count( $x ) < 3 || ! is_string( $x[0] ) || ! is_string( $x[1] ) ) {
+			continue;
+		}
+		$src = $x[0];
+		if ( '/' === $src || '/' !== $src[0] || '/' !== substr( $src, -1 ) || strlen( $src ) > 300 || preg_match( '~[\x00-\x1F\x7F?#*\s]~', $src ) ) {
+			continue;
+		}
+		$t = srl_af_own_url( $x[1], $host );
+		if ( '' === $t ) {
+			continue;
+		}
+		$tp = rtrim( (string) wp_parse_url( $t, PHP_URL_PATH ), '/' ) . '/';
+		if ( '/' === $tp || 0 === strpos( $tp, $src ) ) {
+			continue;   // Never to the home page, never inside the same section (a loop).
+		}
+		$p[] = array( $src, $t, empty( $x[2] ) ? 0 : 1 );
+	}
+	return $g || $p ? array(
+		'g' => $g,
+		'p' => $p,
+	) : null;
+}
+
+/**
+ * 1.3.0: WordPress answers 404 for an address that has no fix of its own. If the owner marked it "removed for good",
+ * the 404 page goes out with the status 410; if a section rule matches (the longest prefix wins), a 301 to its target.
+ * Same conditions as every other fix: GET/HEAD page views on the connected host, fixes on and not paused.
+ */
+function srl_af_bbl_404() {
+	if ( is_admin() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || headers_sent() ) {
+		return;
+	}
+	$rq = srl_af_req();
+	if ( 'GET' !== $rq['m'] && 'HEAD' !== $rq['m'] ) {
+		return;
+	}
+	$conn = srl_af_conn();
+	$st   = srl_af_state();
+	if ( ! $conn || empty( $st['on'] ) || ! empty( $st['paused'] ) || '' === $rq['host'] || (string) $conn['h'] !== $rq['host'] ) {
+		return;
+	}
+	$b = get_option( SRL_AF_OPT_BBL );
+	if ( ! is_array( $b ) ) {
+		return;
+	}
+	$key = srl_af_path_key( $rq['path'] );
+	if ( ! empty( $b['g'] ) && isset( $b['g'][ $key ] ) && false === strpos( $rq['uri'], '?' ) ) {
+		status_header( 410 );
+		header( 'Cache-Control: no-cache', true );
+		add_filter( 'do_redirect_guess_404_permalink', '__return_false' );   // WordPress must not guess a similar post for a removed page.
+		return;   // WordPress shows its 404 template with the status 410.
+	}
+	if ( empty( $b['p'] ) || ! is_array( $b['p'] ) ) {
+		return;
+	}
+	$path = rawurldecode( $rq['path'] );
+	$best = null;
+	foreach ( $b['p'] as $x ) {
+		if ( is_array( $x ) && count( $x ) >= 3 && is_string( $x[0] ) && ( 0 === strpos( $path . '/', $x[0] ) || 0 === strpos( $path, $x[0] ) ) && ( null === $best || strlen( $x[0] ) > strlen( $best[0] ) ) ) {
+			$best = $x;
+		}
+	}
+	if ( null === $best ) {
+		return;
+	}
+	$to = srl_af_own_url( (string) $best[1], (string) $conn['h'] );
+	if ( '' === $to ) {
+		return;
+	}
+	if ( ! empty( $best[2] ) ) {
+		$rest = (string) substr( $path, strlen( $best[0] ) );
+		$tp   = rtrim( (string) wp_parse_url( $to, PHP_URL_PATH ), '/' );
+		$to   = srl_af_own_url( preg_replace( '~^(https?://[^/?#]+)[^?#]*~i', '$1', $to ) . $tp . '/' . implode( '/', array_map( 'rawurlencode', explode( '/', ltrim( $rest, '/' ) ) ) ), (string) $conn['h'] );
+		if ( '' === $to ) {
+			return;
+		}
+	}
+	if ( srl_af_path_key( (string) wp_parse_url( $to, PHP_URL_PATH ) ) === srl_af_path_key( $path ) ) {
+		return;   // Same path: would be a loop.
+	}
+	header( 'Cache-Control: no-cache', true );
+	if ( wp_redirect( $to, 301, 'SEORANKLINK' ) ) { // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- the target host was checked above to be this website (www-insensitive).
+		exit;
+	}
+}   // Before redirect_canonical() guesses a URL (priority 10).
 
 // ───────── canonical through the SEO plugins' own filters (the buffer below is the fallback) ─────────
 /**

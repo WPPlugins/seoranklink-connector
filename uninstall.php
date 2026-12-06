@@ -17,7 +17,7 @@ function srl_af_uninstall_site() {
 	foreach ( str_split( '0123456789abcdef' ) as $b ) {
 		delete_option( 'srl_af_b_' . $b );
 	}
-	foreach ( array( 'srl_af_conn', 'srl_af_state', 'srl_af_base', 'srl_af_cf', 'srl_af_wd', 'srl_af_404', 'srl_af_400' ) as $o ) {
+	foreach ( array( 'srl_af_conn', 'srl_af_state', 'srl_af_base', 'srl_af_cf', 'srl_af_wd', 'srl_af_bbl', 'srl_af_404', 'srl_af_400' ) as $o ) {
 		delete_option( $o );
 	}
 	delete_transient( 'srl_af_lock' );

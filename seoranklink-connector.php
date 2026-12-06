@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name:       SEORANKLINK Connector
- * Description:       Applies SEO fixes approved in your SEORANKLINK account (page title, meta description, H1, image alt text, canonical, structured data, hreflang, redirects for missing pages) without editing theme files. Deactivating the plugin removes the fixes it applies; values you chose to write into WordPress fields stay until you undo them in your account.
- * Version:           1.2.2
+ * Description:       Applies SEO fixes approved in your SEORANKLINK account (page title, meta description, H1, image alt text, canonical, structured data, hreflang, redirects for missing pages, 410 for removed pages) without editing theme files. Deactivating the plugin removes the fixes it applies; values you chose to write into WordPress fields stay until you undo them in your account.
+ * Version:           1.3.0
  * Requires at least: 5.5
  * Requires PHP:      7.2
  * Author:            SEORANKLINK
@@ -31,7 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'SRL_AF_VER', '1.2.2' );
+define( 'SRL_AF_VER', '1.3.0' );
 if ( ! defined( 'SRL_AF_API' ) ) {
 	define( 'SRL_AF_API', 'https://api.seoranklink.com/api.php' );   // The only server the plugin talks to.
 }
@@ -40,6 +40,7 @@ const SRL_AF_OPT_STATE  = 'srl_af_state';    // v, on, every, last, n, err, paus
 const SRL_AF_OPT_BUCKET = 'srl_af_b_';       // 16 buckets of fixes: url key => [kind => [v, d] | alt => [image key => [v, d]]].
 const SRL_AF_OPT_BASE   = 'srl_af_base';     // Site's own value when a fix was first applied: 'url key|kind|image key' => [b => md5, r => md5 of a reported change].
 const SRL_AF_OPT_CF     = 'srl_af_cf';       // Changes made in admin after a fix, sent with the next sync: [[u, k, t, v]].
+const SRL_AF_OPT_BBL    = 'srl_af_bbl';      // 1.3.0: g (paths answered with 410) and p (section rules [prefix, target, keep the rest]); used only on a 404.
 const SRL_AF_OPT_WD     = 'srl_af_wd';       // 1.2.0: results of writes into WordPress, sent with the next sync: [[i, ok, f|e, o?]].
 // Kinds of fixes and the longest value of each (SPEC §1).
 const SRL_AF_KINDS = array(
@@ -52,7 +53,7 @@ const SRL_AF_KINDS = array(
 	'redir'  => 1000,
 	'hrefl'  => 4000,
 );
-const SRL_AF_CAPS  = array( 'h1', 'canon', 'schema', 'redir', 'hrefl', 'w' );
+const SRL_AF_CAPS  = array( 'h1', 'canon', 'schema', 'redir', 'hrefl', 'w', 'bbl' );
 const SRL_AF_QS_OK = array( 'gclid', 'fbclid', 'yclid', 'msclkid', 'srl_af_pv', 'srl_af_chk' );
 
 require_once __DIR__ . '/includes/page.php';
@@ -178,6 +179,7 @@ function srl_af_clear_data() {
 	foreach ( str_split( '0123456789abcdef' ) as $b ) {
 		delete_option( SRL_AF_OPT_BUCKET . $b );
 	}
+	delete_option( SRL_AF_OPT_BBL );
 }
 /**
  *  Fixes of one page key straight from storage (also used to refuse redirect chains).
@@ -1070,6 +1072,22 @@ function srl_af_sync() {
 				update_option( SRL_AF_OPT_BUCKET . $b, $nb, false );
 			} else {
 				delete_option( SRL_AF_OPT_BUCKET . $b );
+			}
+		}
+		// 1.3.0: 410 for removed pages and section-wide 301 ("Broken backlinks" in the account).
+		if ( array_key_exists( 'bbl', $j ) ) {
+			$ob = get_option( SRL_AF_OPT_BBL );
+			$nb = srl_af_bbl_clean( $j['bbl'], (string) $conn['h'] );
+			if ( wp_json_encode( $ob ) !== wp_json_encode( $nb ) ) {
+				if ( $nb ) {
+					update_option( SRL_AF_OPT_BBL, $nb, false );
+				} else {
+					delete_option( SRL_AF_OPT_BBL );
+				}
+				$gk = array_keys( array_merge( is_array( $ob ) && isset( $ob['g'] ) ? (array) $ob['g'] : array(), is_array( $nb ) && isset( $nb['g'] ) ? (array) $nb['g'] : array() ) );
+				foreach ( array_slice( $gk, 0, 200 ) as $k ) {
+					$changed[] = (string) $conn['h'] . $k;
+				}
 			}
 		}
 		srl_af_state_set(
